@@ -1,0 +1,1034 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Tikor Foto ke KMZ</title>
+<meta name="description" content="Baca koordinat dari watermark foto lapangan (Timemark, GPS Map Camera) dan EXIF, lalu buat KMZ berisi foto untuk Google Earth. Diproses di browser, foto tidak diunggah.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Sans+Condensed:wght@600;700&display=swap">
+<style>
+/* Layout: one working column — header strip, drop zone + settings, results table, then a plot of the points and the export bar. */
+:root {
+  --bg: #eceeef;
+  --surface: #ffffff;
+  --surface-2: #f5f6f6;
+  --line: #d3d8da;
+  --fg: #1c2429;
+  --muted: #5d686e;
+  --accent: #d9530f;
+  --accent-fg: #ffffff;
+  --accent-soft: #fbe6da;
+  --ok: #1f7a4d;
+  --ok-soft: #dcf0e5;
+  --warn: #9a6200;
+  --warn-soft: #fbefd2;
+  --bad: #b3261e;
+  --bad-soft: #f8dedb;
+  --info: #22577a;
+  --info-soft: #dde9f2;
+  --plot-bg: #f7f8f8;
+  --f-display: "IBM Plex Sans Condensed", "Arial Narrow", system-ui, sans-serif;
+  --f-body: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --f-mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  --r: 6px;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #14191c; --surface: #1c2327; --surface-2: #232b30; --line: #333e44;
+    --fg: #e4e9eb; --muted: #97a3a9; --accent: #f07a38; --accent-fg: #1a0d05; --accent-soft: #3a2316;
+    --ok: #5cc58f; --ok-soft: #173326; --warn: #e3ac45; --warn-soft: #362a12; --bad: #f08a80; --bad-soft: #3d1c1a;
+    --info: #7db7de; --info-soft: #172d3b; --plot-bg: #182024;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #14191c; --surface: #1c2327; --surface-2: #232b30; --line: #333e44;
+  --fg: #e4e9eb; --muted: #97a3a9; --accent: #f07a38; --accent-fg: #1a0d05; --accent-soft: #3a2316;
+  --ok: #5cc58f; --ok-soft: #173326; --warn: #e3ac45; --warn-soft: #362a12; --bad: #f08a80; --bad-soft: #3d1c1a;
+  --info: #7db7de; --info-soft: #172d3b; --plot-bg: #182024;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body {
+  background: var(--bg); color: var(--fg); font-family: var(--f-body); font-size: 14px; line-height: 1.5;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 20px 48px;
+}
+.wrap { max-width: 1180px; margin: 0 auto; display: flex; flex-direction: column; gap: 18px; }
+h1, h2 { font-family: var(--f-display); font-weight: 700; margin: 0; text-wrap: balance; letter-spacing: .01em; }
+h1 { font-size: 1.75rem; line-height: 1.15; }
+h2 { font-size: 1.1rem; }
+p { margin: 0; }
+.mono { font-family: var(--f-mono); font-variant-numeric: tabular-nums; }
+.muted { color: var(--muted); }
+.label { font-size: .72rem; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); font-weight: 600; }
+
+header.top { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 12px; padding-bottom: 14px; border-bottom: 2px solid var(--fg); }
+header.top .sub { color: var(--muted); max-width: 62ch; margin-top: 4px; }
+.stamp { font-family: var(--f-mono); font-size: .78rem; color: var(--muted); border: 1px dashed var(--line); padding: 4px 8px; border-radius: var(--r); }
+
+.grid-in { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 18px; }
+@media (max-width: 820px) { .grid-in { grid-template-columns: minmax(0, 1fr); } }
+
+.drop {
+  position: relative; display: flex; gap: 18px; align-items: center; padding: 20px; min-height: 170px;
+  background: var(--surface); border: 2px dashed var(--line); border-radius: var(--r); cursor: pointer;
+  transition: border-color .15s, background .15s;
+}
+.drop:hover, .drop:focus-within, .drop.over { border-color: var(--accent); background: var(--surface-2); }
+.drop input { position: absolute; inset: 0; opacity: 0; cursor: pointer; width: 100%; }
+.drop .txt { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.drop .big { font-family: var(--f-display); font-size: 1.25rem; font-weight: 700; }
+.mock { flex: none; width: 120px; height: 150px; border-radius: 4px; position: relative; overflow: hidden;
+  background: linear-gradient(160deg, #8f9694, #6b7270 55%, #4a504f); }
+.mock .t { position: absolute; left: 8px; bottom: 62px; background: #fff; color: #1b2a44; font: 700 13px/1 var(--f-mono); padding: 3px 5px; border-radius: 3px; }
+.mock .l { position: absolute; left: 8px; right: 14px; height: 4px; background: rgba(255,255,255,.85); border-radius: 2px; }
+.mock .c { position: absolute; left: 6px; right: 6px; bottom: 8px; height: 14px; border: 2px solid var(--accent); border-radius: 3px; background: rgba(0,0,0,.35); }
+.mock .c::after { content: "-2.83, 104.22"; position: absolute; left: 3px; top: 0; font: 600 8px/10px var(--f-mono); color: #fff; }
+@media (max-width: 460px) { .mock { display: none; } }
+
+.panel { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r); padding: 16px; display: flex; flex-direction: column; gap: 12px; }
+.field { display: flex; flex-direction: column; gap: 4px; }
+.field input[type=text], .field select {
+  font: inherit; color: var(--fg); background: var(--surface-2); border: 1px solid var(--line); border-radius: 4px; padding: 7px 9px; width: 100%;
+}
+.check { display: flex; gap: 8px; align-items: flex-start; }
+.check input { margin-top: 3px; accent-color: var(--accent); }
+input:focus-visible, select:focus-visible, button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.bar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; }
+.bar .left { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.btn { font: 600 .9rem var(--f-body); border-radius: 4px; padding: 8px 14px; border: 1px solid var(--line); background: var(--surface); color: var(--fg); cursor: pointer; }
+.btn:hover:not(:disabled) { border-color: var(--fg); }
+.btn.primary { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
+.btn.primary:hover:not(:disabled) { filter: brightness(1.06); border-color: var(--accent); }
+.btn:disabled { opacity: .45; cursor: not-allowed; }
+.btn.small { padding: 4px 9px; font-size: .8rem; }
+
+.summary { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip { display: inline-flex; align-items: center; gap: 5px; font-size: .75rem; font-weight: 600; padding: 2px 8px; border-radius: 999px; white-space: nowrap; }
+.chip.ok { background: var(--ok-soft); color: var(--ok); }
+.chip.warn { background: var(--warn-soft); color: var(--warn); }
+.chip.bad { background: var(--bad-soft); color: var(--bad); }
+.chip.info { background: var(--info-soft); color: var(--info); }
+.chip.run { background: var(--accent-soft); color: var(--accent); }
+
+.progress { height: 4px; background: var(--line); border-radius: 2px; overflow: hidden; }
+.progress > i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .2s; }
+
+.tablebox { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r); overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; min-width: 980px; }
+th, td { text-align: left; vertical-align: top; padding: 9px 10px; border-bottom: 1px solid var(--line); }
+th { font-size: .72rem; text-transform: uppercase; letter-spacing: .07em; color: var(--muted); font-weight: 600; background: var(--surface-2); position: sticky; top: 0; }
+tr:last-child td { border-bottom: 0; }
+tr.sel td { background: var(--accent-soft); }
+td .thumb { width: 64px; height: 64px; object-fit: cover; border-radius: 4px; display: block; background: var(--surface-2); cursor: zoom-in; }
+td input.cell, td textarea.cell {
+  font: inherit; color: var(--fg); background: transparent; border: 1px solid transparent; border-radius: 4px; padding: 4px 6px; width: 100%;
+}
+td input.cell:hover, td textarea.cell:hover { border-color: var(--line); }
+td input.cell:focus, td textarea.cell:focus { border-color: var(--accent); background: var(--surface-2); outline: none; }
+td input.cell.mono { font-family: var(--f-mono); font-size: .86rem; }
+td textarea.cell { resize: vertical; min-height: 78px; font-size: .84rem; line-height: 1.35; }
+td.status { width: 150px; }
+td .note { font-size: .74rem; color: var(--muted); margin-top: 4px; }
+td .acts { display: flex; flex-direction: column; gap: 4px; align-items: flex-start; }
+td a { color: var(--info); font-size: .8rem; }
+.col-name { width: 170px; } .col-coord { width: 150px; } .col-when { width: 130px; }
+.empty { padding: 28px 16px; text-align: center; color: var(--muted); }
+
+.lower { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 18px; }
+@media (max-width: 820px) { .lower { grid-template-columns: minmax(0, 1fr); } }
+.plot { width: 100%; height: auto; display: block; background: var(--plot-bg); border-radius: 4px; }
+.plot text { font-family: var(--f-mono); font-size: 11px; fill: var(--muted); }
+.plot .pt { fill: var(--accent); stroke: var(--surface); stroke-width: 2; cursor: pointer; }
+.plot .pt.sel { fill: var(--fg); }
+.plot .grid { stroke: var(--line); stroke-width: 1; }
+.plot .scale { stroke: var(--fg); stroke-width: 2; }
+.plot .lbl { fill: var(--fg); font-size: 10px; }
+ol.how { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 6px; color: var(--muted); }
+ol.how b { color: var(--fg); font-weight: 600; }
+
+.toast { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(18px + env(safe-area-inset-bottom, 0px)); background: var(--fg); color: var(--bg); padding: 9px 16px; border-radius: 4px; font-weight: 500; max-width: calc(100% - 32px); z-index: 20; }
+
+dialog.viewer { border: 0; padding: 0; background: transparent; max-width: min(94vw, 900px); }
+dialog.viewer::backdrop { background: rgba(0,0,0,.75); }
+dialog.viewer img { max-height: 86vh; display: block; border-radius: 4px; }
+dialog.viewer button { position: absolute; top: 8px; right: 8px; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <div>
+      <h1>Tikor Foto ke KMZ</h1>
+      <p class="sub">Unggah foto lapangan bertanda (Timemark, GPS Map Camera, dan sejenisnya). Koordinat dibaca dari watermark dan EXIF, bisa dikoreksi, lalu diunduh sebagai KMZ berisi foto untuk Google Earth.</p>
+    </div>
+    <span class="stamp" id="engineState">Mesin OCR: belum dimuat</span>
+  </header>
+
+  <section class="grid-in">
+    <label class="drop" id="drop" for="fileInput">
+      <input id="fileInput" type="file" accept="image/jpeg,image/png,image/webp" multiple>
+      <div class="mock" aria-hidden="true"><span class="t">12:28</span><span class="l" style="bottom:48px"></span><span class="l" style="bottom:40px;right:30px"></span><span class="l" style="bottom:32px;right:22px"></span><span class="c"></span></div>
+      <div class="txt">
+        <span class="big">Pilih atau seret foto atau folder ke sini</span>
+        <span class="muted">JPG, PNG atau WebP, boleh banyak sekaligus. Semua diproses di browser Anda dan foto tidak dikirim ke server.</span>
+        <span class="muted">Yang dibaca: baris koordinat seperti <span class="mono">-2.837939°, 104.223016°</span>, tanggal, jam dan alamat.</span>
+      </div>
+    </label>
+
+    <div class="panel">
+      <div class="bar">
+        <span class="muted">Semua foto ada dalam satu folder?</span>
+        <button class="btn small" id="btnFolder" type="button">Pilih folder</button>
+        <input id="folderInput" type="file" webkitdirectory multiple hidden>
+      </div>
+      <div class="field">
+        <label class="label" for="projName">Nama file / proyek</label>
+        <input id="projName" type="text" value="Foto lapangan">
+      </div>
+      <div class="field">
+        <label class="label" for="priority">Jika EXIF dan watermark berbeda, pakai</label>
+        <select id="priority">
+          <option value="ocr">Koordinat di watermark</option>
+          <option value="exif">Koordinat GPS di EXIF</option>
+        </select>
+      </div>
+      <label class="check"><input id="resize" type="checkbox" checked><span>Perkecil foto di KMZ (sisi terpanjang 1600 px) supaya file ringan</span></label>
+      <label class="check"><input id="indoBounds" type="checkbox" checked><span>Tolak hasil di luar wilayah Indonesia (lintang −11 s/d 6, bujur 94 s/d 142)</span></label>
+    </div>
+  </section>
+
+  <section class="panel" id="statusPanel">
+    <div class="bar">
+      <div class="left">
+        <h2>Hasil pembacaan</h2>
+        <div class="summary" id="summary"></div>
+      </div>
+      <div class="left">
+        <button class="btn" id="btnCsv" disabled>CSV</button>
+        <button class="btn" id="btnKml" disabled>KML (tanpa foto)</button>
+        <button class="btn primary" id="btnKmz" disabled>Unduh KMZ + foto</button>
+      </div>
+    </div>
+    <div class="progress" id="progress" hidden><i></i></div>
+    <div class="tablebox">
+      <table>
+        <thead>
+          <tr>
+            <th>Foto</th>
+            <th class="col-name">Nama titik</th>
+            <th class="col-coord">Lintang</th>
+            <th class="col-coord">Bujur</th>
+            <th class="col-when">Tanggal / jam</th>
+            <th>Alamat / keterangan</th>
+            <th>Status</th>
+            <th></th>
+          </tr>
+        </thead>
+        <tbody id="rows">
+          <tr class="emptyrow"><td colspan="8" class="empty">Belum ada foto. Hasil pembacaan tiap foto muncul di sini dan semua kolom bisa diedit.</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="lower">
+    <div class="panel">
+      <div class="bar"><h2>Sebaran titik</h2><span class="label" id="plotInfo">Belum ada titik</span></div>
+      <svg class="plot" id="plot" viewBox="0 0 520 320" role="img" aria-label="Sebaran titik koordinat"></svg>
+      <p class="muted" style="font-size:.8rem">Titik yang jauh dari kelompoknya biasanya salah baca. Klik titik untuk menyorot barisnya.</p>
+    </div>
+    <div class="panel">
+      <h2>Cara kerja</h2>
+      <ol class="how">
+        <li><b>EXIF dulu.</b> Jika foto masih menyimpan GPS di metadata, angka itu dibaca langsung. Foto dari WhatsApp biasanya sudah kehilangan metadata ini.</li>
+        <li><b>OCR watermark.</b> Bagian bawah foto dipotong, diperbesar dan dibaca beberapa kali dengan pengolahan berbeda. Koordinat yang paling sering muncul dipakai.</li>
+        <li><b>Pengecekan.</b> Hasil di luar Indonesia ditolak. Tanda minus yang hilang diperbaiki jika titik lain di dekatnya bertanda minus. Baris kuning atau merah perlu dicek manual.</li>
+        <li><b>Ekspor.</b> KMZ berisi <span class="mono">doc.kml</span> dan folder <span class="mono">files/</span> berisi foto. Balon tiap titik di Google Earth menampilkan foto, tanggal dan alamat.</li>
+      </ol>
+    </div>
+  </section>
+</div>
+
+<dialog class="viewer" id="viewer"><img id="viewerImg" alt=""><button class="btn small" id="viewerClose">Tutup</button></dialog>
+<div class="toast" id="toast" hidden></div>
+
+<script src="tess/tesseract.min.js"></script>
+<script src="tess/jszip.min.js"></script>
+<script src="tess/exifr-lite.umd.js"></script>
+<script>
+(() => {
+  'use strict';
+  const $ = (id) => document.getElementById(id);
+  const rows = [];           // state: one record per photo
+  let selectedId = null;
+  let nextId = 1;
+
+  // ---------- helpers ----------
+  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const xml = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' }[c]));
+  const baseName = (n) => n.replace(/\.[^.]+$/, '');
+  const safeFile = (n) => n.replace(/[^\p{L}\p{N} ._-]+/gu, '_').replace(/\s+/g, ' ').trim() || 'foto';
+  let toastTimer;
+  function toast(msg) {
+    const t = $('toast'); t.textContent = msg; t.hidden = false;
+    clearTimeout(toastTimer); toastTimer = setTimeout(() => { t.hidden = true; }, 3600);
+  }
+
+  // ---------- coordinate parsing ----------
+  const INDO = { latMin: -11.5, latMax: 6.5, lonMin: 94, lonMax: 142 };
+  function inIndo(lat, lon) { return lat >= INDO.latMin && lat <= INDO.latMax && lon >= INDO.lonMin && lon <= INDO.lonMax; }
+  function validPair(lat, lon) {
+    if (!isFinite(lat) || !isFinite(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180) return false;
+    if ($('indoBounds').checked && !inIndo(lat, lon)) return false;
+    return true;
+  }
+
+  function normText(t) {
+    return t.replace(/[−–—‐‑]/g, '-').replace(/[º˚]/g, '°').replace(/[’′‘`´]/g, "'").replace(/[”″“]/g, '"').replace(/\r/g, '');
+  }
+
+  // Finds every plausible coordinate pair in OCR text. Returns [{lat, lon, how}]
+  function findCoords(raw) {
+    const text = normText(raw);
+    const out = [];
+    // 1) Decimal degrees: collect all numbers with ≥4 decimals, try neighbouring pairs.
+    const re = /(-\s?)?(\d{1,3})[.,](\d{4,9})\s*°?\s*([NSUns]|LU|LS)?(?![\d])/g;
+    const toks = [];
+    let m;
+    while ((m = re.exec(text))) {
+      let v = parseFloat(m[2] + '.' + m[3]);
+      const hemi = (m[4] || '').toUpperCase();
+      if (m[1]) v = -v;
+      toks.push({ v, neg: !!m[1], hemi, idx: m.index, end: re.lastIndex, dec: m[3].length });
+    }
+    // hemisphere letters for longitude (E/W/BT/BB) right after the number
+    for (const t of toks) {
+      const after = text.slice(t.end, t.end + 4).toUpperCase();
+      if (!t.hemi) { const h = after.match(/^\s*(BT|BB|E|W|T|B)\b/); if (h) t.hemi = h[1]; }
+    }
+    for (let i = 0; i < toks.length - 1; i++) {
+      const a = toks[i], b = toks[i + 1];
+      if (b.idx - a.end > 30) continue; // too far apart to be one coordinate line
+      let lat = a.v, lon = b.v;
+      if (/^(S|LS)$/.test(a.hemi)) lat = -Math.abs(lat);
+      if (/^(W|BB|B)$/.test(b.hemi)) lon = -Math.abs(lon);
+      if (validPair(lat, lon)) out.push({ lat, lon, how: 'desimal', minusSeen: a.neg || /^(S|LS)$/.test(a.hemi), sameDec: a.dec === b.dec });
+      else if (validPair(lon, lat)) out.push({ lat: lon, lon: lat, how: 'desimal', minusSeen: b.neg, sameDec: a.dec === b.dec });
+    }
+    // 2) Degrees-minutes-seconds: 2°50'16.6"S 104°13'22.9"E
+    const dms = /(\d{1,3})\s*°\s*(\d{1,2})\s*'\s*(\d{1,2}(?:[.,]\d+)?)?\s*"?\s*([NSEWUTB]|LU|LS|BT|BB)/gi;
+    const d = [];
+    while ((m = dms.exec(text))) {
+      const v = (+m[1]) + (+m[2]) / 60 + (m[3] ? parseFloat(m[3].replace(',', '.')) / 3600 : 0);
+      const h = m[4].toUpperCase();
+      d.push({ v, h, idx: m.index });
+    }
+    for (let i = 0; i < d.length - 1; i++) {
+      const a = d[i], b = d[i + 1];
+      if (!/^(N|S|U|LU|LS)$/.test(a.h)) continue;
+      const lat = /^(S|LS)$/.test(a.h) ? -a.v : a.v;
+      const lon = /^(W|BB|B)$/.test(b.h) ? -b.v : b.v;
+      if (validPair(lat, lon)) out.push({ lat, lon, how: 'DMS', minusSeen: lat < 0, sameDec: true });
+    }
+    return out;
+  }
+
+  // Digits-only reading of one coordinate line. Repairs a lost decimal point using the valid range.
+  function findCoordsLoose(raw) {
+    const t = normText(raw);
+    const groups = [];
+    const re = /(-?)\s?(\d[\d. ]{4,12}\d)/g; let m;
+    while ((m = re.exec(t))) {
+      const digits = m[2].replace(/\s+/g, '');
+      if (digits.replace(/\./g, '').length >= 6) groups.push({ neg: !!m[1], s: digits });
+    }
+    const opts = (str, isLat) => {
+      const parts = str.split('.');
+      if (parts.length === 2 && parts[1].length >= 4) return [parseFloat(str)];
+      const d = str.replace(/\./g, '');
+      return (isLat ? [1, 2] : [2, 3]).map((k) => parseFloat(d.slice(0, k) + '.' + d.slice(k)));
+    };
+    const out = [];
+    for (let i = 0; i < groups.length - 1; i++) {
+      for (const la of opts(groups[i].s, true)) for (const lo of opts(groups[i + 1].s, false)) {
+        const lat = groups[i].neg ? -la : la;
+        if (validPair(lat, lo)) out.push({ lat, lon: lo, how: 'desimal', minusSeen: groups[i].neg, sameDec: true });
+      }
+      if (out.length) break;
+    }
+    // several repairs possible: keep only when unambiguous
+    return out.length === 1 ? out : [];
+  }
+
+  const BULAN = { jan: 1, januari: 1, january: 1, feb: 2, februari: 2, february: 2, mar: 3, maret: 3, march: 3, apr: 4, april: 4, mei: 5, may: 5, jun: 6, juni: 6, june: 6, jul: 7, juli: 7, july: 7, agu: 8, agt: 8, agustus: 8, aug: 8, august: 8, sep: 9, sept: 9, september: 9, okt: 10, oktober: 10, oct: 10, october: 10, nov: 11, nopember: 11, november: 11, des: 12, desember: 12, dec: 12, december: 12 };
+  const pad = (n) => String(n).padStart(2, '0');
+
+  function findDate(text) {
+    const t = normText(text);
+    let m = t.match(/(\d{1,2})\s+([A-Za-z]{3,9})\.?\s+(20\d{2})/);
+    if (m && BULAN[m[2].toLowerCase()]) return `${m[3]}-${pad(BULAN[m[2].toLowerCase()])}-${pad(m[1])}`;
+    m = t.match(/(20\d{2})[-/.](\d{1,2})[-/.](\d{1,2})/);
+    if (m) return `${m[1]}-${pad(m[2])}-${pad(m[3])}`;
+    m = t.match(/(\d{1,2})[-/.](\d{1,2})[-/.](20\d{2})/);
+    if (m) return `${m[3]}-${pad(m[2])}-${pad(m[1])}`;
+    return '';
+  }
+  function findTime(text) {
+    const m = normText(text).match(/(?:^|[^\d.,-])([01]?\d|2[0-3])\s?[:.]\s?([0-5]\d)(?:\s?[:.]\s?([0-5]\d))?(?![\d.,]{2})/m);
+    return m ? `${pad(m[1])}:${m[2]}` : '';
+  }
+  // Address = text lines between the date line and the coordinate line.
+  function findAddress(text) {
+    const lines = normText(text).split('\n').map((l) => l.replace(/^[\s|!\[\]Il1:;]+(?=[A-Z])/, '').replace(/^[\s|!\[\]:;]+/, '').trim()).filter(Boolean);
+    const isCoord = (l) => /\d{1,3}[.,]\d{4,}/.test(l) || /\d+\s*°\s*\d+\s*'/.test(l);
+    const isDate = (l) => /(20\d{2})/.test(l) && /(senin|selasa|rabu|kamis|jum|sabtu|minggu|ahad|\d{1,2}\s+[a-z]{3,9}\s+20\d{2}|20\d{2}[-/.]\d)/i.test(l);
+    let start = lines.findIndex(isDate);
+    let end = lines.findIndex(isCoord);
+    if (end < 0) end = lines.length;
+    if (start < 0 || start >= end) start = Math.max(-1, end - 5);
+    const picked = lines.slice(start + 1, end).filter((l) => {
+      const letters = (l.match(/\p{L}/gu) || []).length;
+      return letters >= 4 && letters / l.length > 0.55 && !/timemark|foto 100%|akurat|gps map camera/i.test(l) && !/^\d{1,2}[:.]\d{2}$/.test(l);
+    });
+    return picked.join(' ').replace(/\s+/g, ' ').replace(/\s+,/g, ',').trim();
+  }
+
+  // ---------- image prep ----------
+  function loadImage(url) {
+    return new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = () => rej(new Error('Foto tidak bisa dibuka')); im.src = url; });
+  }
+  // Drops connected blobs smaller than minArea (gravel and noise), in place on a 0/1 mask.
+  function despeckle(mask, w, h, minArea) {
+    const seen = new Uint8Array(w * h), stack = new Int32Array(w * h), comp = new Int32Array(w * h);
+    for (let s = 0; s < w * h; s++) {
+      if (!mask[s] || seen[s]) continue;
+      let sp = 0, cn = 0; stack[sp++] = s; seen[s] = 1;
+      while (sp) {
+        const q = stack[--sp]; comp[cn++] = q;
+        const x = q % w, y = (q - x) / w;
+        if (x > 0 && mask[q - 1] && !seen[q - 1]) { seen[q - 1] = 1; stack[sp++] = q - 1; }
+        if (x < w - 1 && mask[q + 1] && !seen[q + 1]) { seen[q + 1] = 1; stack[sp++] = q + 1; }
+        if (y > 0 && mask[q - w] && !seen[q - w]) { seen[q - w] = 1; stack[sp++] = q - w; }
+        if (y < h - 1 && mask[q + w] && !seen[q + w]) { seen[q + w] = 1; stack[sp++] = q + w; }
+      }
+      if (cn < minArea) for (let k = 0; k < cn; k++) mask[comp[k]] = 0;
+    }
+  }
+  // crop: fractions of the image; mode: 'white' (bright text → black), 'gray', 'inv', 'edge', 'dark'
+  function prep(img, crop, mode) {
+    const W = img.naturalWidth, H = img.naturalHeight;
+    const px = crop.px; // optional pixel rectangle
+    const sx = px ? px.x : Math.round(W * crop.x), sy = px ? px.y : Math.round(H * crop.y), sw = px ? px.w : Math.round(W * crop.w), sh = px ? px.h : Math.round(H * crop.h);
+    const scale = px ? Math.min(4, Math.max(1, 64 / sh)) : Math.min(3, Math.max(1, 1800 / sw));
+    const cw = Math.round(sw * scale), ch = Math.round(sh * scale);
+    const c = document.createElement('canvas'); c.width = cw; c.height = ch;
+    c._map = { sx, sy, scale };
+    const g = c.getContext('2d', { willReadFrequently: true });
+    g.imageSmoothingQuality = 'high';
+    g.drawImage(img, sx, sy, sw, sh, 0, 0, cw, ch);
+    const id = g.getImageData(0, 0, cw, ch), p = id.data;
+    if (mode === 'edge' || mode === 'dark') {
+      // Watermark text has a hard edge: white glyphs with a dark shadow, or dark glyphs on a white box.
+      // Keep a pixel only when a strongly contrasting pixel sits within a small radius.
+      const n = cw * ch, L = new Float32Array(n);
+      for (let j = 0, i = 0; j < n; j++, i += 4) L[j] = 0.299 * p[i] + 0.587 * p[i + 1] + 0.114 * p[i + 2];
+      const rad = Math.max(2, Math.round((mode === 'dark' ? 5 : 2.5) * scale));
+      const pick = mode === 'edge' ? Math.min : Math.max;
+      const tmp = new Float32Array(n), ext = new Float32Array(n);
+      for (let y = 0; y < ch; y++) for (let x = 0; x < cw; x++) {
+        let v = L[y * cw + x];
+        for (let d = 1; d <= rad; d++) { if (x - d >= 0) v = pick(v, L[y * cw + x - d]); if (x + d < cw) v = pick(v, L[y * cw + x + d]); }
+        tmp[y * cw + x] = v;
+      }
+      for (let y = 0; y < ch; y++) for (let x = 0; x < cw; x++) {
+        let v = tmp[y * cw + x];
+        for (let d = 1; d <= rad; d++) { if (y - d >= 0) v = pick(v, tmp[(y - d) * cw + x]); if (y + d < ch) v = pick(v, tmp[(y + d) * cw + x]); }
+        ext[y * cw + x] = v;
+      }
+      for (let j = 0, i = 0; j < n; j++, i += 4) {
+        const sat = Math.max(p[i], p[i + 1], p[i + 2]) - Math.min(p[i], p[i + 1], p[i + 2]);
+        const on = mode === 'edge' ? (L[j] > 200 && sat < 50 && L[j] - ext[j] > 90) : (L[j] < 110 && ext[j] > 225 && ext[j] - L[j] > 120);
+        tmp[j] = on ? 1 : 0;
+      }
+      despeckle(tmp, cw, ch, Math.max(8, Math.round(5 * scale * scale)));
+      for (let j = 0, i = 0; j < n; j++, i += 4) p[i] = p[i + 1] = p[i + 2] = tmp[j] ? 0 : 255;
+      g.putImageData(id, 0, 0);
+      return c;
+    }
+    for (let i = 0; i < p.length; i += 4) {
+      const r = p[i], gg = p[i + 1], b = p[i + 2];
+      const mx = Math.max(r, gg, b), mn = Math.min(r, gg, b);
+      const lum = 0.299 * r + 0.587 * gg + 0.114 * b;
+      let v;
+      if (mode === 'white') v = (lum > 175 && mx - mn < 60) ? 0 : 255;
+      else if (mode === 'white2') v = (lum > 205 && mx - mn < 45) ? 0 : 255;
+      else if (mode === 'inv') v = 255 - lum;
+      else v = lum;
+      p[i] = p[i + 1] = p[i + 2] = v;
+    }
+    g.putImageData(id, 0, 0);
+    return c;
+  }
+  const A = { x: 0, y: 0.6, w: 0.82, h: 0.4 }, B = { x: 0, y: 0.5, w: 1, h: 0.5 }, TOP = { x: 0, y: 0, w: 1, h: 0.3 };
+  const PASSES = [
+    { crop: A, mode: 'edge', psm: '6' },
+    { crop: A, mode: 'edge', psm: '11' },
+    { crop: A, mode: 'dark', psm: '11' },
+    { crop: A, mode: 'white', psm: '6' },
+    { crop: A, mode: 'inv', psm: '6' },
+    { crop: B, mode: 'edge', psm: '6' },
+    { crop: TOP, mode: 'edge', psm: '6' },
+  ];
+
+  // ---------- OCR engine ----------
+  let workerPromise = null;
+  function getWorker() {
+    if (!workerPromise) {
+      const base = new URL('tess/', location.href).href;
+      $('engineState').textContent = 'Mesin OCR: memuat…';
+      workerPromise = Tesseract.createWorker('eng', 1, {
+        workerPath: base + 'ocr-worker.js',
+        corePath: base,
+        langPath: base,
+        workerBlobURL: false,
+        cacheMethod: 'none',
+        gzip: true,
+      }).then(async (w) => {
+        await w.setParameters({ tessedit_pageseg_mode: '6', preserve_interword_spaces: '1' });
+        $('engineState').textContent = 'Mesin OCR: siap';
+        return w;
+      }).catch((e) => {
+        workerPromise = null;
+        $('engineState').textContent = 'Mesin OCR: gagal dimuat';
+        throw e;
+      });
+    }
+    return workerPromise;
+  }
+
+  // ---------- coordinate voting ----------
+  function addVotes(votes, found, weight = 1) {
+    const seen = new Set();
+    for (const f of found) {
+      const key = Math.abs(f.lat).toFixed(6) + ',' + f.lon.toFixed(6);
+      if (seen.has(key)) continue; seen.add(key);
+      const v = votes.get(key) || { lat: Math.abs(f.lat), lon: f.lon, how: f.how, n: 0, neg: 0, pos: 0, minusSeen: false, sameDec: false };
+      v.n += weight; v.sameDec = v.sameDec || f.sameDec;
+      if (f.lat < 0) { v.neg += weight; if (f.minusSeen) v.minusSeen = true; } else v.pos += weight;
+      votes.set(key, v);
+    }
+  }
+  function rankVotes(votes) {
+    const all = [...votes.values()];
+    // a reading that differs only by a digit or two still tells us the sign
+    for (const v of all) if (!v.neg && all.some((o) => o !== v && o.neg > 0 && Math.abs(o.lat - v.lat) < 0.001 && Math.abs(o.lon - v.lon) < 0.001)) v.neg = 0.01;
+    return all.map((v) => {
+      // OCR drops a minus far more often than it invents one
+      const lat = v.neg > 0 ? -v.lat : v.lat;
+      return { ...v, lat, score: v.n + (v.sameDec ? 0.5 : 0) };
+    }).sort((a, b) => b.score - a.score);
+  }
+  function locateDateLine(data, canvas) {
+    const m = canvas._map;
+    for (const bl of data.blocks || []) for (const pa of bl.paragraphs || []) for (const li of pa.lines || []) {
+      if (!findDate(li.text || '')) continue;
+      const b = li.bbox;
+      return { x: Math.floor(m.sx + b.x0 / m.scale), y: Math.floor(m.sy + b.y0 / m.scale), lineH: Math.max(8, (b.y1 - b.y0) / m.scale) };
+    }
+    return null;
+  }
+  // Finds the OCR line holding the coordinates and maps it back to photo pixels.
+  function locateCoordLine(data, canvas) {
+    const m = canvas._map;
+    for (const bl of data.blocks || []) for (const pa of bl.paragraphs || []) for (const li of pa.lines || []) {
+      if (!/\d{1,3}[.,]\s?\d{4,}/.test(li.text || '')) continue;
+      const b = li.bbox, h = (b.y1 - b.y0) / m.scale, padY = h * 0.45, padX = h * 0.8;
+      const x = Math.max(0, Math.floor(m.sx + b.x0 / m.scale - padX)), y = Math.max(0, Math.floor(m.sy + b.y0 / m.scale - padY));
+      return { x, y, w: Math.ceil((b.x1 - b.x0) / m.scale + 2 * padX), h: Math.ceil(h + 2 * padY) };
+    }
+    return null;
+  }
+
+  // ---------- per-photo processing ----------
+  async function processRow(row) {
+    row.state = 'run'; row.note = 'Membaca EXIF…'; updateRow(row);
+    try {
+      const g = await exifr.gps(row.file);
+      if (g && isFinite(g.latitude) && isFinite(g.longitude) && !(g.latitude === 0 && g.longitude === 0)) row.exif = { lat: g.latitude, lon: g.longitude };
+    } catch (_) { /* no EXIF */ }
+    try {
+      const e = await exifr.parse(row.file, ['DateTimeOriginal', 'CreateDate']);
+      const dt = e && (e.DateTimeOriginal || e.CreateDate);
+      if (dt instanceof Date && !isNaN(dt)) row.exifDate = dt;
+    } catch (_) { /* ignore */ }
+
+    const img = await loadImage(row.url);
+    const worker = await getWorker();
+    const votes = new Map();
+    let bestAddr = '', bestAddrScore = 0, date = '', time = '', allText = '', coordBox = null, dateBox = null;
+    const wordScore = (t) => (t.match(/(^|\s)[A-Z][a-z]{2,}[,;.]?(?=\s|$)/g) || []).length;
+    for (let i = 0; i < PASSES.length; i++) {
+      row.note = `OCR ${i + 1}/${PASSES.length}…`; updateRow(row);
+      const pass = PASSES[i];
+      const canvas = prep(img, pass.crop, pass.mode);
+      await worker.setParameters({ tessedit_pageseg_mode: pass.psm });
+      const { data } = await worker.recognize(canvas, {}, { text: true, blocks: true });
+      const text = data.text || '';
+      // Confident words only, line by line, for date, time and address.
+      const lines = [];
+      for (const bl of data.blocks || []) for (const pa of bl.paragraphs || []) for (const li of pa.lines || []) {
+        const ws = (li.words || []).filter((w) => w.confidence >= 60).map((w) => w.text);
+        if (ws.length) lines.push(ws.join(' '));
+      }
+      const clean = lines.join('\n');
+      allText += clean + '\n';
+      const found = findCoords(text).concat(findCoords(clean));
+      addVotes(votes, found);
+      // remember where the coordinate line sits so it can be re-read on its own
+      if (!coordBox && found.length) coordBox = locateCoordLine(data, canvas);
+      if (!dateBox) dateBox = locateDateLine(data, canvas);
+      if (!date) date = findDate(clean);
+      if (!time || pass.mode === 'dark') { const tm = findTime(clean); if (tm && (pass.mode === 'dark' || !time)) time = tm; }
+      const addr = findAddress(clean);
+      const sc = wordScore(addr);
+      if (sc > bestAddrScore) { bestAddrScore = sc; bestAddr = addr; }
+      if (i >= 2 && date && bestAddrScore >= 4 && coordBox) break;
+    }
+    // Focused re-read of the coordinate line: digits only, one line, several image treatments.
+    if (coordBox) {
+      await worker.setParameters({ tessedit_pageseg_mode: '7', tessedit_char_whitelist: '-0123456789.,° ' });
+      try {
+        for (const mode of ['edge', 'white', 'white2']) {
+          row.note = `Baris koordinat (${mode})…`; updateRow(row);
+          const { data } = await worker.recognize(prep(img, { px: coordBox }, mode));
+          const txt = data.text || '';
+          const strict = findCoords(txt);
+          addVotes(votes, strict.length ? strict : findCoordsLoose(txt), 1.5);
+        }
+      } finally { await worker.setParameters({ tessedit_char_whitelist: '' }); }
+    }
+    // Timemark puts the clock in a box right above the date line.
+    if (dateBox) {
+      const h = dateBox.lineH;
+      const tb = { x: Math.max(0, dateBox.x - Math.round(h * 0.6)), y: Math.max(0, dateBox.y - Math.round(h * 2.9)), w: Math.round(h * 6), h: Math.round(h * 2.7) };
+      await worker.setParameters({ tessedit_pageseg_mode: '7', tessedit_char_whitelist: '0123456789:.' });
+      try {
+        for (const mode of ['dark', 'gray']) {
+          const { data } = await worker.recognize(prep(img, { px: tb }, mode));
+          const tm = findTime(data.text || '');
+          if (tm) { time = tm; break; }
+        }
+      } finally { await worker.setParameters({ tessedit_char_whitelist: '' }); }
+    }
+    const ranked = rankVotes(votes);
+    row.ocr = ranked[0] || null;
+    row.ocrVotes = ranked.length;
+    row.ocrText = allText;
+    row.date = date || (row.exifDate ? `${row.exifDate.getFullYear()}-${pad(row.exifDate.getMonth() + 1)}-${pad(row.exifDate.getDate())}` : '');
+    row.time = time || (row.exifDate ? `${pad(row.exifDate.getHours())}:${pad(row.exifDate.getMinutes())}` : '');
+    row.addr = bestAddr;
+    decide(row);
+    row.state = 'done';
+  }
+
+  function distM(a, b) {
+    const R = 6371000, toR = Math.PI / 180;
+    const dLat = (b.lat - a.lat) * toR, dLon = (b.lon - a.lon) * toR;
+    const s = Math.sin(dLat / 2) ** 2 + Math.cos(a.lat * toR) * Math.cos(b.lat * toR) * Math.sin(dLon / 2) ** 2;
+    return 2 * R * Math.asin(Math.sqrt(s));
+  }
+
+  function decide(row) {
+    const pri = $('priority').value;
+    const o = row.ocr, e = row.exif;
+    row.flags = [];
+    let pick = null, src = '';
+    if (o && e) {
+      const d = distM(o, e);
+      if (d > 50) row.flags.push(`EXIF beda ${d >= 1000 ? (d / 1000).toFixed(1) + ' km' : Math.round(d) + ' m'} dari watermark`);
+      if (pri === 'exif') { pick = e; src = 'EXIF'; } else { pick = o; src = 'Watermark'; }
+    } else if (o) { pick = o; src = 'Watermark'; }
+    else if (e) { pick = e; src = 'EXIF'; }
+    if (pick && !row.edited) { row.lat = +pick.lat.toFixed(6); row.lon = +pick.lon.toFixed(6); }
+    row.source = row.edited ? 'Manual' : src;
+    if (src === 'Watermark' && o.n < 2.5 && !e) row.flags.push('Bacaan koordinat kurang yakin, cek angkanya');
+    if (!pick && !row.edited) row.flags.push('Koordinat tidak terbaca, isi manual');
+  }
+
+  // Missing minus sign: if most points are south and this one is a mirror image close to them, flip it.
+  function fixSigns() {
+    const done = rows.filter((r) => isFinite(r.lat) && isFinite(r.lon) && r.lat !== null);
+    if (done.length < 2) return;
+    for (const r of done) {
+      if (r.edited || r.source === 'EXIF') continue;
+      const others = done.filter((o) => o !== r);
+      const mirrored = { lat: -r.lat, lon: r.lon };
+      const near = others.filter((o) => distM(o, r) < 50000).length;
+      const nearMirror = others.filter((o) => distM(o, mirrored) < 50000).length;
+      if (nearMirror > near && !(r.ocr && r.ocr.minusSeen && r.lat < 0)) {
+        r.lat = mirrored.lat;
+        if (!r.flags.includes('Tanda minus ditambahkan otomatis')) r.flags.push('Tanda minus ditambahkan otomatis');
+        updateRow(r);
+      }
+    }
+  }
+
+  // ---------- table rendering ----------
+  function statusOf(r) {
+    if (r.state === 'queued') return ['info', 'Antre'];
+    if (r.state === 'run') return ['run', 'Membaca'];
+    if (r.state === 'error') return ['bad', 'Gagal'];
+    if (!isFinite(r.lat) || r.lat === null) return ['bad', 'Tanpa tikor'];
+    if (r.flags.length) return ['warn', 'Perlu cek'];
+    return ['ok', 'OK'];
+  }
+
+  function buildRow(r) {
+    const tr = document.createElement('tr');
+    tr.dataset.id = r.id;
+    tr.innerHTML = `
+      <td><img class="thumb" alt=""></td>
+      <td><input class="cell" data-k="name" id="name-${r.id}" aria-label="Nama titik"></td>
+      <td><input class="cell mono" data-k="lat" id="lat-${r.id}" inputmode="decimal" aria-label="Lintang"></td>
+      <td><input class="cell mono" data-k="lon" id="lon-${r.id}" inputmode="decimal" aria-label="Bujur"></td>
+      <td><input class="cell mono" data-k="date" id="date-${r.id}" placeholder="YYYY-MM-DD" aria-label="Tanggal"><input class="cell mono" data-k="time" id="time-${r.id}" placeholder="HH:MM" aria-label="Jam"></td>
+      <td><textarea class="cell" data-k="addr" id="addr-${r.id}" aria-label="Alamat"></textarea></td>
+      <td class="status"><span class="chip"></span><div class="note"></div></td>
+      <td><div class="acts"><a class="maplink" target="_blank" rel="noopener">Google Maps</a><button class="btn small" data-act="del">Hapus</button></div></td>`;
+    tr.querySelector('img').src = r.url;
+    tr.querySelector('img').addEventListener('click', () => { $('viewerImg').src = r.url; $('viewer').showModal(); });
+    tr.addEventListener('input', (ev) => {
+      const k = ev.target.dataset.k; if (!k) return;
+      const v = ev.target.value;
+      if (k === 'lat' || k === 'lon') {
+        const n = parseFloat(v.replace(',', '.'));
+        r[k] = isFinite(n) ? n : null; r.edited = true; r.source = 'Manual';
+        r.flags = r.flags.filter((f) => !/tidak terbaca|kurang yakin|minus/.test(f));
+        updateStatus(r); renderPlot(); refreshSummary();
+      } else r[k] = v;
+    });
+    tr.addEventListener('click', (ev) => {
+      if (ev.target.dataset.act === 'del') {
+        const i = rows.indexOf(r); if (i >= 0) rows.splice(i, 1);
+        URL.revokeObjectURL(r.url); tr.remove(); renderPlot(); refreshSummary(); if (!rows.length) showEmpty(true);
+        return;
+      }
+      select(r.id, false);
+    });
+    return tr;
+  }
+  function updateStatus(r) {
+    const tr = r.tr; if (!tr) return;
+    const [cls, label] = statusOf(r);
+    const chip = tr.querySelector('.chip'); chip.className = 'chip ' + cls; chip.textContent = label + (r.source && r.state === 'done' ? ' · ' + r.source : '');
+    const notes = r.state === 'done' ? r.flags.join('. ') : (r.note || '');
+    tr.querySelector('.note').textContent = notes;
+    const ml = tr.querySelector('.maplink');
+    if (isFinite(r.lat) && r.lat !== null && isFinite(r.lon) && r.lon !== null) { ml.href = `https://www.google.com/maps?q=${r.lat},${r.lon}`; ml.hidden = false; } else ml.hidden = true;
+  }
+  function updateRow(r) {
+    const tr = r.tr; if (!tr) return;
+    for (const k of ['name', 'lat', 'lon', 'date', 'time', 'addr']) {
+      const el = tr.querySelector(`[data-k="${k}"]`);
+      if (document.activeElement === el) continue;
+      const v = r[k];
+      el.value = (v === null || v === undefined || (typeof v === 'number' && !isFinite(v))) ? '' : String(v);
+    }
+    updateStatus(r);
+  }
+  function showEmpty(on) {
+    const e = document.querySelector('.emptyrow');
+    if (on && !e) { const tr = document.createElement('tr'); tr.className = 'emptyrow'; tr.innerHTML = '<td colspan="8" class="empty">Belum ada foto. Hasil pembacaan tiap foto muncul di sini dan semua kolom bisa diedit.</td>'; $('rows').appendChild(tr); }
+    if (!on && e) e.remove();
+  }
+  function select(id, scroll) {
+    selectedId = id;
+    for (const r of rows) r.tr && r.tr.classList.toggle('sel', r.id === id);
+    const r = rows.find((x) => x.id === id);
+    if (scroll && r && r.tr) r.tr.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    renderPlot();
+  }
+  const located = () => rows.filter((r) => r.state === 'done' && isFinite(r.lat) && r.lat !== null && isFinite(r.lon) && r.lon !== null);
+  function refreshSummary() {
+    const s = $('summary'); s.textContent = '';
+    if (!rows.length) { ['btnCsv', 'btnKml', 'btnKmz'].forEach((b) => { $(b).disabled = true; }); return; }
+    const counts = { ok: 0, warn: 0, bad: 0, run: 0 };
+    for (const r of rows) { const c = statusOf(r)[0]; counts[c === 'info' ? 'run' : c]++; }
+    const add = (cls, txt) => { const c = document.createElement('span'); c.className = 'chip ' + cls; c.textContent = txt; s.appendChild(c); };
+    add('info', `${rows.length} foto`);
+    if (counts.ok) add('ok', `${counts.ok} OK`);
+    if (counts.warn) add('warn', `${counts.warn} perlu cek`);
+    if (counts.bad) add('bad', `${counts.bad} tanpa tikor`);
+    if (counts.run) add('run', `${counts.run} diproses`);
+    const has = located().length > 0 && !busy;
+    $('btnCsv').disabled = !has; $('btnKml').disabled = !has; $('btnKmz').disabled = !has;
+  }
+
+  // ---------- plot ----------
+  function renderPlot() {
+    const svg = $('plot'); const W = 520, H = 320, P = 34;
+    const pts = located();
+    svg.textContent = '';
+    const ns = 'http://www.w3.org/2000/svg';
+    const el = (n, a, txt) => { const e = document.createElementNS(ns, n); for (const k in a) e.setAttribute(k, a[k]); if (txt !== undefined) e.textContent = txt; svg.appendChild(e); return e; };
+    if (!pts.length) { el('text', { x: W / 2, y: H / 2, 'text-anchor': 'middle' }, 'Titik muncul di sini setelah foto dibaca'); $('plotInfo').textContent = 'Belum ada titik'; return; }
+    let latMin = Math.min(...pts.map((p) => p.lat)), latMax = Math.max(...pts.map((p) => p.lat));
+    let lonMin = Math.min(...pts.map((p) => p.lon)), lonMax = Math.max(...pts.map((p) => p.lon));
+    const latC = (latMin + latMax) / 2, k = Math.cos(latC * Math.PI / 180);
+    let spanX = (lonMax - lonMin) * k, spanY = latMax - latMin;
+    const minSpan = 0.0009; // ~100 m
+    if (spanX < minSpan) { lonMin -= (minSpan - spanX) / 2 / k; lonMax += (minSpan - spanX) / 2 / k; spanX = minSpan; }
+    if (spanY < minSpan) { latMin -= (minSpan - spanY) / 2; latMax += (minSpan - spanY) / 2; spanY = minSpan; }
+    const sc = Math.min((W - 2 * P) / spanX, (H - 2 * P) / spanY);
+    const ox = (W - spanX * sc) / 2, oy = (H - spanY * sc) / 2;
+    const X = (lon) => ox + (lon - lonMin) * k * sc, Y = (lat) => H - oy - (lat - latMin) * sc;
+    for (let i = 0; i <= 4; i++) { const y = P / 2 + i * (H - P) / 4; el('line', { x1: 0, x2: W, y1: y, y2: y, class: 'grid' }); const x = i * W / 4; el('line', { x1: x, x2: x, y1: 0, y2: H, class: 'grid' }); }
+    // scale bar
+    const metersPerPx = 111320 / sc;
+    const nice = [10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000, 50000, 100000, 200000, 500000];
+    const target = metersPerPx * 110; const len = nice.find((n) => n >= target * 0.6) || nice[nice.length - 1];
+    const px = len / metersPerPx;
+    el('line', { x1: 14, x2: 14 + px, y1: H - 14, y2: H - 14, class: 'scale' });
+    el('text', { x: 14, y: H - 20 }, len >= 1000 ? `${len / 1000} km` : `${len} m`);
+    el('text', { x: W - 8, y: 16, 'text-anchor': 'end' }, '↑ U');
+    for (const p of pts) {
+      const c = el('circle', { cx: X(p.lon), cy: Y(p.lat), r: p.id === selectedId ? 8 : 6, class: 'pt' + (p.id === selectedId ? ' sel' : '') });
+      const t = document.createElementNS(ns, 'title'); t.textContent = `${p.name}\n${p.lat}, ${p.lon}`; c.appendChild(t);
+      c.addEventListener('click', () => select(p.id, true));
+      if (pts.length <= 25) el('text', { x: X(p.lon) + 9, y: Y(p.lat) + 4, class: 'lbl' }, p.name.length > 18 ? p.name.slice(0, 17) + '…' : p.name);
+    }
+    $('plotInfo').textContent = `${pts.length} titik`;
+  }
+
+  // ---------- queue ----------
+  let busy = false;
+  async function runQueue() {
+    if (busy) return; busy = true;
+    const bar = $('progress'); bar.hidden = false;
+    try {
+      while (true) {
+        const r = rows.find((x) => x.state === 'queued');
+        if (!r) break;
+        const total = rows.length, done = rows.filter((x) => x.state === 'done' || x.state === 'error').length;
+        bar.firstElementChild.style.width = `${Math.round(100 * done / total)}%`;
+        try { await processRow(r); }
+        catch (e) { r.state = 'error'; r.flags = [String(e && e.message || e)]; r.note = ''; if (/OCR|worker|Model/i.test(String(e))) toast('Mesin OCR gagal dimuat. Koordinat dari EXIF tetap dipakai.'); if (r.exif) { r.ocr = null; decide(r); r.state = 'done'; } }
+        updateRow(r); refreshSummary(); renderPlot();
+      }
+      fixSigns();
+    } finally {
+      busy = false; bar.hidden = true; refreshSummary(); renderPlot();
+    }
+  }
+
+  function addFiles(list) {
+    const files = [...list].filter((f) => /^image\/(jpeg|png|webp)$/.test(f.type) || /\.(jpe?g|png|webp)$/i.test(f.name));
+    if (!files.length) { toast('Pilih file foto JPG, PNG atau WebP.'); return; }
+    showEmpty(false);
+    for (const f of files) {
+      const r = { id: nextId++, file: f, url: URL.createObjectURL(f), name: baseName(f.name), lat: null, lon: null, date: '', time: '', addr: '', state: 'queued', flags: [], note: 'Menunggu giliran', source: '' };
+      rows.push(r); r.tr = buildRow(r); $('rows').appendChild(r.tr); updateRow(r);
+    }
+    refreshSummary();
+    runQueue();
+  }
+
+  // ---------- export ----------
+  let downloadsApi;
+  async function saveFile(filename, data) {
+    if (downloadsApi === undefined) {
+      downloadsApi = null;
+      try { if (window.claude && window.claude.use) downloadsApi = await Promise.race([window.claude.use('downloads'), new Promise((r) => setTimeout(() => r(null), 4000))]); } catch (_) { downloadsApi = null; }
+    }
+    if (downloadsApi) {
+      try { await downloadsApi.save({ filename, data }); toast(`${filename} disimpan`); }
+      catch (e) {
+        const code = e && e.code;
+        if (code === 'declined') toast('Unduhan dibatalkan.');
+        else if (code === 'rate_limited') toast('Tunggu sebentar, lalu coba lagi.');
+        else if (code === 'host_unavailable') toast('Aplikasi ini tidak bisa menyimpan file. Buka halaman ini di browser atau komputer.');
+        else toast('File tidak bisa disimpan di tampilan ini.');
+      }
+      return;
+    }
+    const blob = data instanceof Blob ? data : new Blob([data]);
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = filename;
+    document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000);
+  }
+
+  function fmtDate(d) {
+    const m = String(d || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (!m) return d || '';
+    const names = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
+    return `${+m[3]} ${names[+m[2] - 1]} ${m[1]}`;
+  }
+
+  function uniqueNames(list) {
+    const used = new Set();
+    return list.map((r) => {
+      let n = safeFile(r.name || 'foto'), k = 2, cand = n;
+      while (used.has(cand.toLowerCase())) cand = `${n}_${k++}`;
+      used.add(cand.toLowerCase()); return cand + '.jpg';
+    });
+  }
+
+  function buildKml(list, photoNames) {
+    const proj = $('projName').value.trim() || 'Foto lapangan';
+    const pm = list.map((r, i) => {
+      const img = photoNames ? `<img src="files/${xml(photoNames[i])}" width="480"/><br/>` : '';
+      const desc = `${img}<b>Tanggal:</b> ${esc(fmtDate(r.date))} ${esc(r.time)}<br/><b>Koordinat:</b> ${r.lat}, ${r.lon}<br/><b>Alamat:</b> ${esc(r.addr)}<br/><b>Sumber:</b> ${esc(r.source)}`;
+      return `    <Placemark>
+      <name>${xml(r.name)}</name>
+      <styleUrl>#foto</styleUrl>
+      <description><![CDATA[${desc.replace(/]]>/g, ']]&gt;')}]]></description>
+      <ExtendedData>
+        <Data name="tanggal"><value>${xml(r.date)}</value></Data>
+        <Data name="jam"><value>${xml(r.time)}</value></Data>
+        <Data name="alamat"><value>${xml(r.addr)}</value></Data>
+        <Data name="sumber"><value>${xml(r.source)}</value></Data>${photoNames ? `
+        <Data name="foto"><value>files/${xml(photoNames[i])}</value></Data>` : ''}
+      </ExtendedData>
+      <Point><coordinates>${r.lon},${r.lat},0</coordinates></Point>
+    </Placemark>`;
+    }).join('\n');
+    return `<?xml version="1.0" encoding="UTF-8"?>
+<kml xmlns="http://www.opengis.net/kml/2.2">
+  <Document>
+    <name>${xml(proj)}</name>
+    <Style id="foto">
+      <IconStyle><scale>1.1</scale><Icon><href>http://maps.google.com/mapfiles/kml/paddle/orange-circle.png</href></Icon></IconStyle>
+      <BalloonStyle><text>$[description]</text></BalloonStyle>
+    </Style>
+    <Folder>
+      <name>${xml(proj)}</name>
+${pm}
+    </Folder>
+  </Document>
+</kml>
+`;
+  }
+
+  async function photoBytes(r) {
+    const resize = $('resize').checked;
+    if (!resize && /jpe?g$/i.test(r.file.type.split('/')[1] || '')) return r.file;
+    const img = await loadImage(r.url);
+    const W = img.naturalWidth, H = img.naturalHeight, s = resize ? Math.min(1, 1600 / Math.max(W, H)) : 1;
+    const c = document.createElement('canvas'); c.width = Math.round(W * s); c.height = Math.round(H * s);
+    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+    return await new Promise((res) => c.toBlob(res, 'image/jpeg', 0.85));
+  }
+
+  const projFile = () => safeFile($('projName').value.trim() || 'Foto lapangan');
+
+  $('btnKmz').addEventListener('click', async () => {
+    const list = located(); if (!list.length) return;
+    const btn = $('btnKmz'); btn.disabled = true; const old = btn.textContent; btn.textContent = 'Menyusun KMZ…';
+    try {
+      const names = uniqueNames(list);
+      const zip = new JSZip();
+      zip.file('doc.kml', buildKml(list, names));
+      const folder = zip.folder('files');
+      for (let i = 0; i < list.length; i++) folder.file(names[i], await photoBytes(list[i]));
+      const blob = await zip.generateAsync({ type: 'blob', mimeType: 'application/vnd.google-earth.kmz', compression: 'DEFLATE', compressionOptions: { level: 6 } });
+      const skipped = rows.length - list.length;
+      if (skipped) toast(`${skipped} foto tanpa koordinat tidak dimasukkan.`);
+      // .kmz is not on the save allowlist; a KMZ is a zip, so it is saved as .zip when needed.
+      await saveKmz(blob);
+    } catch (e) { toast('KMZ gagal dibuat: ' + (e && e.message || e)); }
+    finally { btn.textContent = old; btn.disabled = false; }
+  });
+
+  async function saveKmz(blob) {
+    // Try the native extension first; the viewer allowlist may refuse it.
+    if (downloadsApi === undefined) {
+      try { if (window.claude && window.claude.use) downloadsApi = await Promise.race([window.claude.use('downloads'), new Promise((r) => setTimeout(() => r(null), 4000))]); else downloadsApi = null; } catch (_) { downloadsApi = null; }
+    }
+    if (!downloadsApi) {
+      const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = projFile() + '.kmz';
+      document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 2000);
+      return;
+    }
+    try { await downloadsApi.save({ filename: projFile() + '.kmz', data: blob }); toast('KMZ disimpan'); return; }
+    catch (e) {
+      if (!e || e.code !== 'rejected_extension') { if (e && e.code === 'declined') toast('Unduhan dibatalkan.'); else toast('File tidak bisa disimpan di tampilan ini.'); return; }
+    }
+    try { await downloadsApi.save({ filename: projFile() + '.kmz.zip', data: blob }); toast('Tersimpan sebagai .kmz.zip. Hapus akhiran .zip, lalu buka di Google Earth.'); }
+    catch (e) { toast(e && e.code === 'declined' ? 'Unduhan dibatalkan.' : 'File tidak bisa disimpan di tampilan ini.'); }
+  }
+
+  $('btnKml').addEventListener('click', async () => {
+    const list = located(); if (!list.length) return;
+    // .kml is not on the save allowlist either; try it, then fall back to .kml.txt
+    const kml = buildKml(list, null);
+    if (downloadsApi === undefined) { try { downloadsApi = (window.claude && window.claude.use) ? await Promise.race([window.claude.use('downloads'), new Promise((r) => setTimeout(() => r(null), 4000))]) : null; } catch (_) { downloadsApi = null; } }
+    if (!downloadsApi) { return saveFile(projFile() + '.kml', new Blob([kml], { type: 'application/vnd.google-earth.kml+xml' })); }
+    try { await downloadsApi.save({ filename: projFile() + '.kml', data: kml }); toast('KML disimpan'); }
+    catch (e) {
+      if (e && e.code === 'rejected_extension') {
+        try { await downloadsApi.save({ filename: projFile() + '.kml.txt', data: kml }); toast('Tersimpan sebagai .kml.txt. Hapus akhiran .txt, lalu buka di Google Earth.'); }
+        catch (e2) { toast(e2 && e2.code === 'declined' ? 'Unduhan dibatalkan.' : 'File tidak bisa disimpan di tampilan ini.'); }
+      } else toast(e && e.code === 'declined' ? 'Unduhan dibatalkan.' : 'File tidak bisa disimpan di tampilan ini.');
+    }
+  });
+
+  $('btnCsv').addEventListener('click', () => {
+    const list = located(); if (!list.length) return;
+    const q = (s) => `"${String(s ?? '').replace(/"/g, '""')}"`;
+    const lines = ['nama,lintang,bujur,tanggal,jam,alamat,sumber,catatan'];
+    for (const r of rows) lines.push([q(r.name), r.lat ?? '', r.lon ?? '', q(r.date), q(r.time), q(r.addr), q(r.source), q(r.flags.join('; '))].join(','));
+    saveFile(projFile() + '.csv', '﻿' + lines.join('\r\n'));
+  });
+
+  // ---------- wiring ----------
+  $('fileInput').addEventListener('change', (e) => { addFiles(e.target.files); e.target.value = ''; });
+  const drop = $('drop');
+  ['dragenter', 'dragover'].forEach((t) => drop.addEventListener(t, (e) => { e.preventDefault(); drop.classList.add('over'); }));
+  ['dragleave', 'drop'].forEach((t) => drop.addEventListener(t, () => drop.classList.remove('over')));
+  // Dropped folders: walk them so every photo inside is picked up.
+  async function filesFromDrop(dt) {
+    const items = [...(dt.items || [])].map((it) => it.webkitGetAsEntry && it.webkitGetAsEntry()).filter(Boolean);
+    if (!items.length) return [...(dt.files || [])];
+    const out = [];
+    const walk = async (entry) => {
+      if (entry.isFile) { await new Promise((res) => entry.file((f) => { out.push(f); res(); }, () => res())); return; }
+      if (entry.isDirectory) {
+        const reader = entry.createReader();
+        while (true) {
+          const batch = await new Promise((res) => reader.readEntries(res, () => res([])));
+          if (!batch.length) break;
+          for (const e of batch) await walk(e);
+        }
+      }
+    };
+    for (const e of items) await walk(e);
+    return out;
+  }
+  drop.addEventListener('drop', async (e) => {
+    e.preventDefault();
+    if (!e.dataTransfer) return;
+    const files = await filesFromDrop(e.dataTransfer);
+    files.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+    addFiles(files);
+  });
+  $('btnFolder').addEventListener('click', () => $('folderInput').click());
+  $('folderInput').addEventListener('change', (e) => {
+    const files = [...e.target.files].sort((a, b) => (a.webkitRelativePath || a.name).localeCompare(b.webkitRelativePath || b.name, undefined, { numeric: true }));
+    addFiles(files); e.target.value = '';
+  });
+  $('priority').addEventListener('change', () => { for (const r of rows) if (r.state === 'done') { decide(r); updateRow(r); } fixSigns(); refreshSummary(); renderPlot(); });
+  $('viewerClose').addEventListener('click', () => $('viewer').close());
+  $('viewer').addEventListener('click', (e) => { if (e.target === $('viewer')) $('viewer').close(); });
+  renderPlot();
+  // warm the OCR engine shortly after load so the first photo starts faster
+  setTimeout(() => { if (typeof Tesseract !== 'undefined') getWorker().catch(() => {}); }, 800);
+  window.__tikor = { rows };
+})();
+</script>
+</body>
+</html>
